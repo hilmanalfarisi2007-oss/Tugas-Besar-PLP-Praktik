@@ -1,0 +1,13 @@
+# Disiapkan untuk checkpoint, belum dibaca oleh kode
+language: python
+rules:
+  RECURSION_INTRODUCED:
+    enabled: true
+    severity: error
+exit_codes:
+  pass: 0
+  fail: 1
+  error: 2
+paths:
+  samples: samples
+  queries: queries
