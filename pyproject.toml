@@ -18,8 +18,11 @@ dev = ["pytest==9.2.0"]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
+[project.scripts]
+plgate = "src.plgate.cli:main"
+
 [tool.setuptools]
-packages = ["src"]
+packages = ["src", "src.plgate"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
