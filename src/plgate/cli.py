@@ -7,6 +7,7 @@ from .config import ConfigError, load_config
 from .gate import analyze_changes
 from .git_utils import GitError, collect_changes, resolve_ref
 from .report import ERROR, GateReport, combine_status, render_json, render_text
+from .upstream import load_pytest_result
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -27,6 +28,11 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("text", "json"),
         default="text",
         help="Output format",
+    )
+    verify_parser.add_argument(
+        "--pytest-report",
+        default=None,
+        help="Path to pytest JUnit XML report",
     )
     return parser
 
@@ -67,14 +73,20 @@ def _run_verify(args: argparse.Namespace) -> int:
         _print_report(report, args.format)
         return config.exit_codes["error"]
 
+    upstream = (
+        load_pytest_result(args.pytest_report)
+        if args.pytest_report is not None
+        else None
+    )
     findings, errors = analyze_changes(changes, config)
-    status = combine_status(findings, errors)
+    status = combine_status(findings, errors, upstream=upstream)
     report = GateReport(
         status=status,
         base=base_sha,
         head=head_sha,
         findings=findings,
         errors=errors,
+        upstream=upstream,
     )
     _print_report(report, args.format)
     return config.exit_codes[status.lower()]
