@@ -1,0 +1,251 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from src.plgate.cli import main
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / "samples"
+DEFAULT_CONFIG = ROOT / "config.yml"
+
+
+def _git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "Tester")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+    return tmp_path
+
+
+def _commit(repo: Path, files: dict[str, str | None]) -> str:
+    """Write files (None deletes the file), commit, and return the hash."""
+    for name, content in files.items():
+        path = repo / name
+        if content is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "c")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _sample(category: str, name: str) -> str:
+    return (SAMPLES / category / name).read_text(encoding="utf-8")
+
+
+def test_cli_verify_pass_sample_exits_0(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert out.splitlines()[0] == "plgate: PASS"
+
+
+def test_cli_verify_fail_sample_exits_1_and_json_has_finding(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("fail", "base.py")})
+    head = _commit(repo, {"app.py": _sample("fail", "head.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 1
+    assert data["status"] == "FAIL"
+    assert len(data["findings"]) == 1
+    assert data["findings"][0]["rule"] == "RECURSION_INTRODUCED"
+    assert data["errors"] == []
+
+
+def test_cli_verify_error_sample_exits_2(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("error", "base.py")})
+    head = _commit(repo, {"app.py": _sample("error", "head.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 2
+    assert out.splitlines()[0] == "plgate: ERROR"
+    assert "app.py: syntax error at head" in out
+
+
+def test_cli_verify_unknown_ref_exits_2(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, {"app.py": _sample("pass", "base.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            "no-such-ref",
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 2
+    assert out.splitlines()[0] == "plgate: ERROR"
+
+
+def test_cli_verify_broken_config_exits_2(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    bad_cfg = tmp_path / "bad.yml"
+    bad_cfg.write_text("language: ruby\n", encoding="utf-8")
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(bad_cfg),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 2
+    assert out.splitlines()[0] == "plgate: ERROR"
+
+
+def test_cli_verify_rule_disabled_exits_0(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("fail", "base.py")})
+    head = _commit(repo, {"app.py": _sample("fail", "head.py")})
+    cfg = tmp_path / "disabled.yml"
+    cfg.write_text(
+        """
+language: python
+rules:
+  RECURSION_INTRODUCED:
+    enabled: false
+    severity: error
+exit_codes:
+  pass: 0
+  fail: 1
+  error: 2
+""",
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(cfg),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert out.splitlines()[0] == "plgate: PASS"
+
+
+def test_cli_verify_format_json_is_valid(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 0
+    assert set(data.keys()) == {"status", "base", "head", "findings", "errors"}
+    assert data["status"] == "PASS"
+    assert data["base"] == base
+    assert data["head"] == head
+    assert data["findings"] == []
+    assert data["errors"] == []
