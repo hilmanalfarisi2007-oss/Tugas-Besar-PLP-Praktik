@@ -243,9 +243,191 @@ def test_cli_verify_format_json_is_valid(
     data = json.loads(out)
 
     assert code == 0
-    assert set(data.keys()) == {"status", "base", "head", "findings", "errors"}
+    assert set(data.keys()) == {"status", "base", "head", "upstream", "findings", "errors"}
     assert data["status"] == "PASS"
     assert data["base"] == base
     assert data["head"] == head
+    assert data["upstream"] is None
     assert data["findings"] == []
     assert data["errors"] == []
+
+
+def test_cli_verify_pytest_report_pass_exits_0_with_upstream_json(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    report_xml = tmp_path / "pytest.xml"
+    report_xml.write_text(
+        '<testsuite name="pytest" tests="3" errors="0" failures="0" skipped="0"/>',
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--pytest-report",
+            str(report_xml),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 0
+    assert data["status"] == "PASS"
+    assert data["upstream"] == {
+        "status": "PASS",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "message": "",
+    }
+
+
+def test_cli_verify_pytest_report_failure_exits_1(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    report_xml = tmp_path / "pytest.xml"
+    report_xml.write_text(
+        '<testsuite name="pytest" tests="2" errors="0" failures="1" skipped="0">'
+        '<testcase classname="tests.test_app" name="test_fail"><failure message="bad"/></testcase>'
+        "</testsuite>",
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--pytest-report",
+            str(report_xml),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 1
+    assert data["status"] == "FAIL"
+    assert data["upstream"]["status"] == "FAIL"
+    assert data["upstream"]["failures"] == 1
+    assert "tests.test_app::test_fail" in data["upstream"]["message"]
+
+
+def test_cli_verify_pytest_report_malformed_xml_exits_2(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    report_xml = tmp_path / "broken.xml"
+    report_xml.write_text("<testsuite><broken", encoding="utf-8")
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--pytest-report",
+            str(report_xml),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 2
+    assert data["status"] == "ERROR"
+    assert data["upstream"]["status"] == "ERROR"
+
+
+def test_cli_verify_pytest_report_missing_file_exits_2(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+            "--pytest-report",
+            str(tmp_path / "does-not-exist.xml"),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 2
+    assert data["status"] == "ERROR"
+    assert data["upstream"]["status"] == "ERROR"
+
+
+def test_cli_verify_invalid_config_with_pytest_report_exits_2(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    bad_cfg = tmp_path / "bad.yml"
+    bad_cfg.write_text("language: ruby\n", encoding="utf-8")
+    report_xml = tmp_path / "pytest.xml"
+    report_xml.write_text(
+        '<testsuite name="pytest" tests="1" errors="0" failures="0" skipped="0"/>',
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(bad_cfg),
+            "--pytest-report",
+            str(report_xml),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 2
+    assert out.splitlines()[0] == "plgate: ERROR"
