@@ -1,0 +1,100 @@
+name: Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upstream-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run pytest
+        continue-on-error: true
+        run: mkdir -p reports && python -m pytest -q --junitxml=reports/pytest.xml
+
+      - name: Upload pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: reports/pytest.xml
+
+  gate:
+    needs: upstream-tests
+    runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.verify.outputs.status }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Download pytest report
+        uses: actions/download-artifact@v4
+        with:
+          name: pytest-report
+          path: reports
+
+      - name: Run plgate verification
+        id: verify
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set +e
+          mkdir -p reports
+          if [ "$BASE" = "0000000000000000000000000000000000000000" ] || [ -z "$BASE" ]; then
+            BASE="$(git rev-parse HEAD~1)"
+          fi
+          plgate verify --base "$BASE" --head "$HEAD" --config config.yml --pytest-report reports/pytest.xml --format json > reports/gate.json
+          CODE=$?
+          plgate verify --base "$BASE" --head "$HEAD" --config config.yml --pytest-report reports/pytest.xml --format text >> "$GITHUB_STEP_SUMMARY"
+          STATUS=$(python -c "import json;print(json.load(open('reports/gate.json'))['status'])" 2>/dev/null || echo ERROR)
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          cat reports/gate.json
+          exit $CODE
+
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-report
+          path: reports/gate.json
+
+  downstream:
+    needs: gate
+    if: needs.gate.outputs.status == 'PASS'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Downstream placeholder
+        run: |
+          # Placeholder untuk tahap build/deploy setelah gate berstatus PASS
+          echo "Gate PASS - downstream berjalan"
