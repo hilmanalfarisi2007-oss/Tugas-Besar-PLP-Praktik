@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "tree-sitter==0.26.1",
     "tree-sitter-python==0.25.0",
+    "PyYAML==6.0.2",
     # Tambahkan paket grammar bahasa yang Anda urai di sini, misalnya:
     # "tree-sitter-python",
     # "tree-sitter-javascript",

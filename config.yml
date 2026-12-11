@@ -1,4 +1,4 @@
-# Disiapkan untuk checkpoint, belum dibaca oleh kode
+# Dibaca oleh src/plgate/config.py
 language: python
 rules:
   RECURSION_INTRODUCED:
