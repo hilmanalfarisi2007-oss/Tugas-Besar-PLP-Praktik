@@ -431,3 +431,68 @@ def test_cli_verify_invalid_config_with_pytest_report_exits_2(
 
     assert code == 2
     assert out.splitlines()[0] == "plgate: ERROR"
+
+
+def test_cli_verify_unexpected_exception_exits_2_without_traceback(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import src.plgate.cli as cli
+
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+
+    def raise_boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(cli, "analyze_changes", raise_boom)
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(DEFAULT_CONFIG),
+        ]
+    )
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "plgate: internal error: boom" in captured.err
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err
+
+
+def test_cli_verify_broken_config_json_format_reports_error(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = _commit(repo, {"app.py": _sample("pass", "base.py")})
+    head = _commit(repo, {"app.py": _sample("pass", "head.py")})
+    bad_cfg = tmp_path / "bad.yml"
+    bad_cfg.write_text("language: ruby\n", encoding="utf-8")
+
+    code = main(
+        [
+            "verify",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--repo",
+            str(repo),
+            "--config",
+            str(bad_cfg),
+            "--format",
+            "json",
+        ]
+    )
+    out = capsys.readouterr().out
+    data = json.loads(out)
+
+    assert code == 2
+    assert data["status"] == "ERROR"
+    assert set(data) == {"status", "base", "head", "upstream", "findings", "errors"}
+    assert data["errors"]
