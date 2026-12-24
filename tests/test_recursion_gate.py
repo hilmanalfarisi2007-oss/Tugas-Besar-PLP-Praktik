@@ -138,3 +138,63 @@ def test_arbitrary_attributes_and_lambda_body_are_ignored() -> None:
     )
 
     assert check_recursion_introduced(base, head) == []
+
+
+def test_method_bare_builtin_call_is_not_recursion() -> None:
+    base, head = _models(
+        "class A:\n    def open(self, p):\n        return p\n",
+        "class A:\n    def open(self, p):\n        return open(p)\n",
+    )
+
+    assert check_recursion_introduced(base, head) == []
+
+
+def test_parameter_shadowing_function_name_is_not_recursion() -> None:
+    base, head = _models(
+        "def f():\n    return 1\n",
+        "def f(f):\n    return f()\n",
+    )
+
+    assert check_recursion_introduced(base, head) == []
+
+
+def test_local_binding_shadowing_function_name_is_not_recursion() -> None:
+    base, head = _models(
+        "def f():\n    return 1\n",
+        "def f():\n    f = lambda: 1\n    return f()\n",
+    )
+
+    assert check_recursion_introduced(base, head) == []
+
+
+def test_qualified_class_method_call_is_reported() -> None:
+    base, head = _models(
+        "class A:\n    def f(self, n):\n        return n\n",
+        "class A:\n    def f(self, n):\n        return A.f(self, n - 1)\n",
+    )
+
+    findings = check_recursion_introduced(base, head)
+
+    assert len(findings) == 1
+    assert findings[0].line == 3
+
+
+def test_nested_function_inside_method_is_reported() -> None:
+    base, head = _models(
+        "class A:\n"
+        "    def outer(self):\n"
+        "        def inner(n):\n"
+        "            return n\n"
+        "        return 0\n",
+        "class A:\n"
+        "    def outer(self):\n"
+        "        def inner(n):\n"
+        "            return inner(n - 1)\n"
+        "        return 0\n"
+    )
+
+    findings = check_recursion_introduced(base, head)
+
+    assert [finding.message for finding in findings] == [
+        "Direct recursion introduced in A.outer.inner"
+    ]

@@ -9,6 +9,7 @@ class CallSite:
 
     name: str
     line: int
+    kind: str = "bare"
 
 
 @dataclass
@@ -19,6 +20,8 @@ class FunctionInfo:
     file: str
     line: int
     calls: list[CallSite]
+    kind: str = "function"
+    shadowed_names: set[str] | None = None
 
 
 @dataclass
