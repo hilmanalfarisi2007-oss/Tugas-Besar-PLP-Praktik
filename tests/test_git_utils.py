@@ -95,3 +95,20 @@ def test_collect_changes_unknown_ref_raises(repo: Path) -> None:
 def test_collect_changes_not_a_git_repo(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         collect_changes(str(tmp_path), "a", "b")
+
+
+def test_collect_changes_compares_head_with_merge_base(repo: Path) -> None:
+    base = _commit(repo, {"a.py": "base = 1\n"})
+    main_branch = _git(repo, "branch", "--show-current")
+    _git(repo, "branch", "main-start")
+
+    _git(repo, "switch", "-q", "-c", "feature")
+    head = _commit(repo, {"a.py": "feature = 1\n"})
+
+    _git(repo, "switch", "-q", main_branch)
+    main_head = _commit(repo, {"a.py": "base = 1\nmain = 1\n"})
+    _git(repo, "switch", "-q", "feature")
+
+    changes = collect_changes(str(repo), main_head, head)
+
+    assert changes == [FileChange("a.py", "M", b"base = 1\n", b"feature = 1\n")]
