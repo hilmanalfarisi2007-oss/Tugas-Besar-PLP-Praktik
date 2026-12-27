@@ -73,14 +73,16 @@ def read_file_at(repo: str, ref: str, path: str) -> bytes | None:
 
 def collect_changes(repo: str, base: str, head: str) -> list[FileChange]:
     """Return every changed .py file with its source at base and at head."""
-    resolve_ref(repo, base)
-    resolve_ref(repo, head)
+    base_sha = resolve_ref(repo, base)
+    head_sha = resolve_ref(repo, head)
+    merge_base = _run(repo, "merge-base", base_sha, head_sha).decode().strip()
+    resolve_ref(repo, merge_base)
     return [
         FileChange(
             path=path,
             status=status,
-            base_source=read_file_at(repo, base, path),
-            head_source=read_file_at(repo, head, path),
+            base_source=read_file_at(repo, merge_base, path),
+            head_source=read_file_at(repo, head_sha, path),
         )
-        for status, path in changed_python_files(repo, base, head)
+        for status, path in changed_python_files(repo, merge_base, head_sha)
     ]
