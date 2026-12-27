@@ -69,7 +69,7 @@ def render_text(report: GateReport) -> str:
 def render_json(report: GateReport) -> str:
     """Render a GateReport as a formatted JSON string."""
     payload = {
-        "status": report.status,
+        "verdict": report.status,
         "base": report.base,
         "head": report.head,
         "upstream": asdict(report.upstream) if report.upstream is not None else None,
