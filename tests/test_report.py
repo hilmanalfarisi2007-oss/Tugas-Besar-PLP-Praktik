@@ -82,8 +82,8 @@ def test_render_json_has_complete_keys_without_upstream() -> None:
 
     data = json.loads(render_json(report))
 
-    assert set(data.keys()) == {"status", "base", "head", "upstream", "findings", "errors"}
-    assert data["status"] == FAIL
+    assert set(data.keys()) == {"verdict", "base", "head", "upstream", "findings", "errors"}
+    assert data["verdict"] == FAIL
     assert data["base"] == "abc123"
     assert data["head"] == "def456"
     assert data["upstream"] is None
@@ -122,6 +122,24 @@ def test_render_json_includes_upstream_dict() -> None:
         "skipped": 0,
         "message": "",
     }
+
+
+def test_render_json_uses_verdict_not_status_at_top_level() -> None:
+    for verdict in (PASS, FAIL, ERROR):
+        report = GateReport(
+            status=verdict,
+            base="a",
+            head="b",
+            findings=[],
+            errors=[],
+            upstream=_upstream(FAIL, "x"),
+        )
+
+        data = json.loads(render_json(report))
+
+        assert data["verdict"] == verdict
+        assert "status" not in data
+        assert data["upstream"]["status"] == FAIL
 
 
 def test_render_text_contains_status_range_upstream_finding_and_errors() -> None:

@@ -42,7 +42,7 @@ jobs:
     needs: upstream-tests
     runs-on: ubuntu-latest
     outputs:
-      status: ${{ steps.verify.outputs.status }}
+      verdict: ${{ steps.verify.outputs.verdict }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,11 +74,11 @@ jobs:
           if [ "$BASE" = "0000000000000000000000000000000000000000" ] || [ -z "$BASE" ]; then
             BASE="$(git rev-parse HEAD~1)"
           fi
-          plgate verify --base "$BASE" --head "$HEAD" --config config.yml --pytest-report reports/pytest.xml --format json > reports/gate.json
+          plgate verify --base "$BASE" --head "$HEAD" --config config.yml --pytest-report reports/pytest.xml --format json --output reports/gate.json
           CODE=$?
           plgate verify --base "$BASE" --head "$HEAD" --config config.yml --pytest-report reports/pytest.xml --format text >> "$GITHUB_STEP_SUMMARY"
-          STATUS=$(python -c "import json;print(json.load(open('reports/gate.json'))['status'])" 2>/dev/null || echo ERROR)
-          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          VERDICT=$(python -c "import json;print(json.load(open('reports/gate.json'))['verdict'])" 2>/dev/null || echo ERROR)
+          echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
           cat reports/gate.json
           exit $CODE
 
@@ -91,10 +91,24 @@ jobs:
 
   downstream:
     needs: gate
-    if: needs.gate.outputs.status == 'PASS'
+    if: needs.gate.outputs.verdict == 'PASS'
     runs-on: ubuntu-latest
     steps:
-      - name: Downstream placeholder
-        run: |
-          # Placeholder untuk tahap build/deploy setelah gate berstatus PASS
-          echo "Gate PASS - downstream berjalan"
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install build tool
+        run: pip install build
+
+      - name: Build package
+        run: python -m build
+
+      - name: Upload dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

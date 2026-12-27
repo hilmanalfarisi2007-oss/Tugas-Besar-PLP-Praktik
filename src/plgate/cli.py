@@ -34,14 +34,21 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to pytest JUnit XML report",
     )
+    verify_parser.add_argument(
+        "--output",
+        default=None,
+        help="Write the report to this file instead of stdout",
+    )
     return parser
 
 
-def _print_report(report: GateReport, fmt: str) -> None:
-    if fmt == "json":
-        print(render_json(report))
-    else:
-        print(render_text(report))
+def _print_report(report: GateReport, fmt: str, output: str | None = None) -> None:
+    text = render_json(report) if fmt == "json" else render_text(report)
+    if output is None:
+        print(text)
+        return
+    with open(output, "w", encoding="utf-8") as handle:
+        handle.write(text + "\n")
 
 
 def _run_verify(args: argparse.Namespace) -> int:
@@ -55,7 +62,7 @@ def _run_verify(args: argparse.Namespace) -> int:
             findings=[],
             errors=[str(exc)],
         )
-        _print_report(report, args.format)
+        _print_report(report, args.format, args.output)
         return 2
 
     try:
@@ -70,7 +77,7 @@ def _run_verify(args: argparse.Namespace) -> int:
             findings=[],
             errors=[str(exc)],
         )
-        _print_report(report, args.format)
+        _print_report(report, args.format, args.output)
         return config.exit_codes["error"]
 
     upstream = (
@@ -88,7 +95,7 @@ def _run_verify(args: argparse.Namespace) -> int:
         errors=errors,
         upstream=upstream,
     )
-    _print_report(report, args.format)
+    _print_report(report, args.format, args.output)
     return config.exit_codes[status.lower()]
 
 
@@ -101,6 +108,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify":
             return _run_verify(args)
         parser.error(f"Unknown command: {args.command}")
+    except OSError as exc:
+        print(f"plgate: cannot write output: {exc}", file=sys.stderr)
+        return 2
     except Exception as exc:
         print(f"plgate: internal error: {exc}", file=sys.stderr)
         return 2
